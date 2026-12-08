@@ -65,6 +65,26 @@ final class ReadThroughCacheTest extends TestCase
         self::assertSame([40 => null, 43 => null, 44 => false], $hits);
     }
 
+    public function testExistingScalarStrategyWritesOnlyEligibleValuesWithTheirOwnTtls(): void
+    {
+        $calls = [];
+        $backend = $this->createMock(CacheStrategy::class);
+        $backend->expects(self::exactly(2))->method('set')->willReturnCallback(
+            static function (string $key, $value, ?int $ttl) use (&$calls): void {
+                $calls[] = [$key, $value, $ttl];
+            }
+        );
+        $cache = new CacheableService($this->createMock(EventStrategy::class), $backend, $this->policy());
+
+        $cache->setMultiple('read', [
+            5 => ['key' => 'a', 'ttl' => null],
+            9 => ['key' => 'private', 'cache' => false],
+            12 => ['key' => 'b', 'ttl' => 10],
+        ], [12 => false, 9 => 'private', 5 => null]);
+
+        self::assertSame([['b', false, 10], ['a', null, null]], $calls);
+    }
+
     public function testBulkWritesRespectPerKeyPolicyAndGroupOnlyEqualTtls(): void
     {
         $calls = [];

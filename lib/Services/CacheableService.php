@@ -23,6 +23,11 @@ class CacheableService
         $this->cachePolicy = $cachePolicy;
     }
 
+    /**
+     * @param array<mixed> $context
+     * @param callable(): mixed $callback
+     * @return mixed
+     */
     public function getWithCache(string $operation, array $context, callable $callback)
     {
         if ($this->readsDisabled() || !$this->cachePolicy->shouldCache($operation, $context)) {
@@ -48,7 +53,13 @@ class CacheableService
             || ($this->cacheStrategy instanceof DisablesCacheReads && $this->cacheStrategy->readsDisabled());
     }
 
-    /** Return hits under the same indexes as the supplied contexts. */
+    /**
+     * Return hits under the same indexes as the supplied contexts.
+     *
+     * @template TKey of array-key
+     * @param array<TKey, array<mixed>> $contexts
+     * @return array<TKey, mixed>
+     */
     public function getMultiple(string $operation, array $contexts): array
     {
         if ($this->readsDisabled()) {
@@ -89,37 +100,48 @@ class CacheableService
         return $results;
     }
 
-    /** Cache freshly loaded values. The values and contexts share their indexes. */
+    /**
+     * Cache freshly loaded values. The values and contexts share their indexes.
+     *
+     * @template TKey of array-key
+     * @param array<TKey, array<mixed>> $contexts
+     * @param array<TKey, mixed> $values
+     */
     public function setMultiple(string $operation, array $contexts, array $values): void
     {
         if ($this->readsDisabled()) {
             return;
         }
 
+        $values = array_filter(
+            $values,
+            fn($index) => $this->cachePolicy->shouldCache($operation, $contexts[$index]),
+            ARRAY_FILTER_USE_KEY
+        );
+        $strategy = $this->cacheStrategy;
+        if (!$strategy instanceof BulkCacheStrategy) {
+            foreach ($values as $index => $value) {
+                $this->set($contexts[$index], $value);
+            }
+            return;
+        }
+
         $groups = [];
         foreach ($values as $index => $value) {
             $context = $contexts[$index];
-            if (!$this->cachePolicy->shouldCache($operation, $context)) {
-                continue;
-            }
-            if (!$this->cacheStrategy instanceof BulkCacheStrategy) {
-                $this->set($context, $value);
-                continue;
-            }
-
             $ttl = $this->cachePolicy->getTtl($context);
             $groups[(string) $ttl][$this->cachePolicy->getCacheKey($context)] = $value;
         }
 
         foreach ($groups as $ttl => $group) {
-            $this->cacheStrategy->setMultiple($group, $ttl === '' ? null : (int) $ttl);
+            $strategy->setMultiple($group, $ttl === '' ? null : (int) $ttl);
         }
     }
 
     /**
      * Gets the cache key using the provided context.
      *
-     * @param array $context
+     * @param array<mixed> $context
      * @return mixed
      * @throws CachedItemNotFoundException
      */
@@ -131,9 +153,8 @@ class CacheableService
     /**
      * Sets the cached object.
      *
-     * @param string $operation
-     * @param array $context
-     * @param $value
+     * @param array<mixed> $context
+     * @param mixed $value
      * @return void
      */
     public function set(array $context, $value): void
@@ -147,7 +168,7 @@ class CacheableService
 
     /**
      * Delete an item from the cache.
-     * @param array $context
+     * @param array<mixed> $context
      * @return void
      */
     public function delete(array $context): void
@@ -156,7 +177,7 @@ class CacheableService
     }
 
     /**
-     * @param array $context
+     * @param array<mixed> $context
      * @return bool
      */
     public function exists(array $context): bool
