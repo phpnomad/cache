@@ -28,7 +28,8 @@
     "require": {
         "phpnomad/logger": "^1.0",
         "phpnomad/utils": "^1.0",
-        "phpnomad/enum-polyfill": "^1.0"
+        "phpnomad/enum-polyfill": "^1.0",
+        "phpnomad/event": "^1.0"
     },
     "require-dev": {
         "phpnomad/tests": "^0.1.0 || ^0.3.0"

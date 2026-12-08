@@ -1,6 +1,6 @@
 <?php
 
-namespace PHPNomad\Core\Tests;
+namespace PHPNomad\Cache\Tests;
 
 
 use PHPNomad\Tests\TestCase as CoreTestCase;

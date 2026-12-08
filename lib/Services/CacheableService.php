@@ -4,6 +4,8 @@ namespace PHPNomad\Cache\Services;
 
 use PHPNomad\Cache\Events\CacheMissed;
 use PHPNomad\Cache\Exceptions\CachedItemNotFoundException;
+use PHPNomad\Cache\Interfaces\BulkCacheStrategy;
+use PHPNomad\Cache\Interfaces\DisablesCacheReads;
 use PHPNomad\Cache\Interfaces\CachePolicy;
 use PHPNomad\Cache\Interfaces\CacheStrategy;
 use PHPNomad\Events\Interfaces\EventStrategy;
@@ -23,18 +25,94 @@ class CacheableService
 
     public function getWithCache(string $operation, array $context, callable $callback)
     {
-        $key = $this->cachePolicy->getCacheKey($context);
+        if ($this->readsDisabled() || !$this->cachePolicy->shouldCache($operation, $context)) {
+            return $callback();
+        }
 
-        if ($this->cacheStrategy->exists($key) && $this->cachePolicy->shouldCache($operation, $context)) {
-            return $this->cacheStrategy->get($key);
+        try {
+            return $this->get($context);
+        } catch (CachedItemNotFoundException $e) {
+            // Only an absent entry is a miss. Let backend errors keep their own semantics.
+        }
+
+        $result = $callback();
+        $this->eventStrategy->broadcast(new CacheMissed($operation, $context, $result));
+        $this->set($context, $result);
+
+        return $result;
+    }
+
+    public function readsDisabled(): bool
+    {
+        return ($this->cachePolicy instanceof DisablesCacheReads && $this->cachePolicy->readsDisabled())
+            || ($this->cacheStrategy instanceof DisablesCacheReads && $this->cacheStrategy->readsDisabled());
+    }
+
+    /** Return hits under the same indexes as the supplied contexts. */
+    public function getMultiple(string $operation, array $contexts): array
+    {
+        if ($this->readsDisabled()) {
+            return [];
+        }
+
+        $keys = [];
+        foreach ($contexts as $index => $context) {
+            if ($this->cachePolicy->shouldCache($operation, $context)) {
+                $keys[$index] = $this->cachePolicy->getCacheKey($context);
+            }
+        }
+
+        $hits = [];
+        if (!$keys) {
+            return $hits;
+        }
+
+        $uniqueKeys = array_values(array_unique($keys));
+        if ($this->cacheStrategy instanceof BulkCacheStrategy) {
+            $hits = $this->cacheStrategy->getMultiple($uniqueKeys);
         } else {
-            $result = $callback();
+            foreach ($uniqueKeys as $key) {
+                try {
+                    $hits[$key] = $this->cacheStrategy->get($key);
+                } catch (CachedItemNotFoundException $e) {
+                    continue;
+                }
+            }
+        }
 
-            $this->eventStrategy->broadcast(new CacheMissed($operation, $context, $result));
+        $results = [];
+        foreach ($keys as $index => $key) {
+            if (array_key_exists($key, $hits)) {
+                $results[$index] = $hits[$key];
+            }
+        }
+        return $results;
+    }
 
-            $this->cacheStrategy->set($key, $result, $this->cachePolicy->getTtl($context));
+    /** Cache freshly loaded values. The values and contexts share their indexes. */
+    public function setMultiple(string $operation, array $contexts, array $values): void
+    {
+        if ($this->readsDisabled()) {
+            return;
+        }
 
-            return $result;
+        $groups = [];
+        foreach ($values as $index => $value) {
+            $context = $contexts[$index];
+            if (!$this->cachePolicy->shouldCache($operation, $context)) {
+                continue;
+            }
+            if (!$this->cacheStrategy instanceof BulkCacheStrategy) {
+                $this->set($context, $value);
+                continue;
+            }
+
+            $ttl = $this->cachePolicy->getTtl($context);
+            $groups[(string) $ttl][$this->cachePolicy->getCacheKey($context)] = $value;
+        }
+
+        foreach ($groups as $ttl => $group) {
+            $this->cacheStrategy->setMultiple($group, $ttl === '' ? null : (int) $ttl);
         }
     }
 
