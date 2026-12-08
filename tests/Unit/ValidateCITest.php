@@ -2,7 +2,7 @@
 
 namespace PHPNomad\Tests\Unit;
 
-use PHPNomad\Core\Tests\TestCase;
+use PHPNomad\Cache\Tests\TestCase;
 
 class ValidateCITest extends TestCase
 {
